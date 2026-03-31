@@ -4,7 +4,8 @@
 
 ## 功能特性
 
-- 🤖 **双角色架构**: Supervisor 评审 + Worker 执行
+- 🤖 **三角色架构**: Conductor 调度 + Worker 执行 + Supervisor 评审
+- 🧠 **混合调度**: AI 建议 + Python 决策，兼顾智能性和稳定性
 - 📦 **验证包机制**: 可复现的验证资源
 - 💰 **成本审计**: 完整的 Token 消耗追踪
 - ✅ **Pydantic 校验**: 强制结构化输出

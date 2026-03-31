@@ -31,12 +31,10 @@ class Conductor:
     
     def orchestrate_change(self, change_dir: str) -> dict:
         """
-        调度整个变更处理流程
+        调度整个变更处理流程（混合模式）
         
-        1. 读取变更规范
-        2. 分析任务依赖
-        3. 制定执行计划
-        4. 返回调度决策
+        1. AI 分析任务并提供建议
+        2. Python 根据建议做最终决策
         """
         # 读取任务文件
         tasks_file = os.path.join(change_dir, "tasks.md")
@@ -50,7 +48,7 @@ class Conductor:
         history_file = os.path.join(change_dir, "history.json")
         history = self._load_history(history_file)
         
-        # 调用 AI 模型进行调度决策
+        # 调用 AI 模型进行分析和建议
         prompt = self._build_conductor_prompt(tasks, features, history)
         response = self.model_client.generate(
             role="conductor",
@@ -65,13 +63,100 @@ class Conductor:
         )
         self.token_audits.append(token_audit)
         
-        # 解析调度决策（简化实现，实际应解析 AI 响应）
+        # === 混合模式核心 ===
+        # 1. AI 提供建议
+        ai_suggestions = self._parse_ai_suggestions(response.content)
+        
+        # 2. Python 做最终决策
+        execution_plan = self._make_final_decision(tasks, ai_suggestions, history, tasks_file)
+        
+        return execution_plan
+    
+    def _parse_ai_suggestions(self, content: str) -> dict:
+        """
+        解析 AI 返回的建议
+        
+        AI 应返回 JSON 格式：
+        {
+            "priority_order": ["1.1", "1.2", "1.3"],
+            "parallel_groups": [["1.1", "1.2"], ["1.3"]],
+            "high_risk_tasks": ["1.3"],
+            "recommendations": ["任务 1.3 需要额外测试"]
+        }
+        """
+        import json
+        import re
+        
+        try:
+            # 尝试提取 JSON 内容
+            json_match = re.search(r'\{.*\}', content, re.DOTALL)
+            if json_match:
+                return json.loads(json_match.group())
+        except Exception as e:
+            print(f"解析 AI 建议失败：{e}，使用默认建议")
+        
+        # 降级：返回空建议，由 Python 决定
+        return {
+            "priority_order": [],
+            "parallel_groups": [],
+            "high_risk_tasks": [],
+            "recommendations": []
+        }
+    
+    def _make_final_decision(
+        self, 
+        tasks: List[Task], 
+        ai_suggestions: dict,
+        history: dict,
+        tasks_file: str
+    ) -> dict:
+        """
+        Python 做最终调度决策（混合模式核心）
+        
+        考虑因素：
+        1. AI 建议的优先级
+        2. 任务依赖关系
+        3. 历史失败记录
+        4. 测试范围复杂度
+        """
+        task_ids = [t.task_id for t in tasks]
+        
+        # 1. 使用 AI 建议的优先级（如果有）
+        if ai_suggestions.get("priority_order"):
+            # 过滤掉不存在的任务
+            priority_order = [
+                tid for tid in ai_suggestions["priority_order"] 
+                if tid in task_ids
+            ]
+            # 添加 AI 遗漏的任务
+            for tid in task_ids:
+                if tid not in priority_order:
+                    priority_order.append(tid)
+        else:
+            # 2. 降级：按原始顺序
+            priority_order = task_ids
+        
+        # 3. 识别高风险任务（GUI/MIXED 更复杂）
+        high_risk = []
+        for task in tasks:
+            if task.test_scope in ["GUI", "MIXED"]:
+                high_risk.append(task.task_id)
+        
+        # 4. 检查历史失败记录
+        previous_failures = history.get("failed_tasks", [])
+        
+        # 5. 制定执行计划
         execution_plan = {
-            "change_id": os.path.basename(change_dir),
-            "tasks": [t.task_id for t in tasks],
-            "priority_order": [t.task_id for t in tasks],  # 按顺序执行
-            "parallel_groups": [],  # 可并行执行的任务组
-            "estimated_tokens": len(tasks) * 300  # 估算
+            "change_id": os.path.basename(os.path.dirname(os.path.dirname(
+                os.path.abspath(tasks_file)
+            ))),
+            "tasks": task_ids,
+            "priority_order": priority_order,
+            "parallel_groups": ai_suggestions.get("parallel_groups", []),
+            "high_risk_tasks": list(set(high_risk)),
+            "previous_failures": previous_failures,
+            "ai_recommendations": ai_suggestions.get("recommendations", []),
+            "estimated_tokens": len(tasks) * 300
         }
         
         return execution_plan
@@ -121,9 +206,9 @@ class Conductor:
     def _build_conductor_prompt(
         self, tasks: List[Task], features: List[dict], history: dict
     ) -> str:
-        """构建 Conductor 调度提示词"""
+        """构建 Conductor 调度提示词（要求返回 JSON）"""
         return f"""
-调度决策请求
+你是一个项目调度助手。请分析以下任务并提供调度建议。
 
 ## 任务列表
 {json.dumps([t.model_dump() for t in tasks], ensure_ascii=False, indent=2)}
@@ -134,11 +219,20 @@ class Conductor:
 ## 历史档案
 {json.dumps(history, ensure_ascii=False, indent=2)}
 
+## 返回格式
+请返回 JSON 格式（不要其他文字）：
+{{
+    "priority_order": ["任务 ID 列表，按优先级排序"],
+    "parallel_groups": [["可并行执行的任务组"]],
+    "high_risk_tasks": ["高风险任务 ID"],
+    "recommendations": ["建议列表"]
+}}
+
 ## 调度要求
-1. 分析任务依赖关系
-2. 确定执行顺序和并行策略
-3. 识别高风险任务
-4. 制定异常处理预案
+1. 分析任务依赖关系（如注册应在登录之前）
+2. 识别可并行执行的任务
+3. 标记高风险任务（GUI/MIXED 更复杂）
+4. 考虑历史失败记录
 """
 
 
