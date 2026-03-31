@@ -514,7 +514,7 @@ class Supervisor:
     
     def _create_evidence(
         self, bundle: ValidationBundle, task: Task, 
-        result: Literal["PASS", "FAIL"], reason: str = ""
+        result: str, reason: str = ""
     ) -> ReviewEvidence:
         """创建失败的评审证据"""
         # 创建一个空的 token_audit 用于失败情况
@@ -603,8 +603,11 @@ class Orchestrator:
             evidences.append(evidence)
             
             # 累积成本审计
-            self.all_token_audits.extend(bundle.token_audits)
-            self.all_token_audits.extend(evidence.token_audits)
+            # Worker 和 Supervisor 的 token_audits 是实例变量会累积，需要清空避免重复
+            self.all_token_audits.extend(self.worker.token_audits)
+            self.all_token_audits.extend(self.supervisor.token_audits)
+            self.worker.token_audits.clear()
+            self.supervisor.token_audits.clear()
         
         # 更新功能状态
         self._update_features(change_dir, evidences)
