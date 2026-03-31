@@ -2,7 +2,7 @@ import os
 import json
 import subprocess
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Literal
 from pathlib import Path
 
 from src.harness.schemas import (
@@ -162,7 +162,8 @@ class Conductor:
         return execution_plan
     
     def _parse_tasks(self, tasks_file: str) -> List[Task]:
-        """解析 tasks.md 文件"""
+        """解析 tasks.md 文件 - 增强健壮性"""
+        import re
         tasks = []
         if not os.path.exists(tasks_file):
             return tasks
@@ -171,21 +172,29 @@ class Conductor:
             content = f.read()
         
         for line in content.strip().split('\n'):
-            if line.startswith('|') and 'task_id' not in line.lower():
-                parts = [p.strip() for p in line.split('|')[1:-1]]
-                if len(parts) >= 5:
-                    task_data = {
-                        "task_id": parts[0],
-                        "summary": parts[1],
-                        "ref_tag": parts[2],
-                        "accept_criteria": parts[3],
-                        "test_scope": parts[4]
-                    }
-                    try:
-                        task = HarnessValidator.validate(Task, task_data)
-                        tasks.append(task)
-                    except HarnessValidationError:
-                        continue
+            # 跳过表头和非数据行
+            if not line.strip().startswith('|') or 'task_id' in line.lower():
+                continue
+            
+            # 使用正则表达式解析表格行，处理多余空格
+            parts = re.split(r'\s*\|\s*', line.strip())
+            # 移除首尾空元素
+            parts = [p.strip() for p in parts if p.strip()]
+            
+            if len(parts) >= 5:
+                task_data = {
+                    "task_id": parts[0],
+                    "summary": parts[1],
+                    "ref_tag": parts[2],
+                    "accept_criteria": parts[3],
+                    "test_scope": parts[4]
+                }
+                try:
+                    task = HarnessValidator.validate(Task, task_data)
+                    tasks.append(task)
+                except HarnessValidationError as e:
+                    print(f"解析任务失败 {parts[0]}: {e}")
+                    continue
         
         return tasks
     
@@ -321,7 +330,7 @@ class Worker:
         # 写入任务文件
         task_file = os.path.join(bundle_path, "task.md")
         with open(task_file, 'w', encoding='utf-8') as f:
-            f.write(f"# {task.summary}\n\n{task.accept_criteria}")
+            f.write(f"# {task.summary}\n\n{task.accept_criteria}\n\n## AI 生成内容\n{response.content}")
         
         # 写入执行脚本 - 根据测试范围生成不同的脚本
         run_script = os.path.join(bundle_path, "run.sh")
@@ -507,7 +516,7 @@ class Supervisor:
     
     def _create_evidence(
         self, bundle: ValidationBundle, task: Task, 
-        result: str, reason: str = ""
+        result: Literal["PASS", "FAIL"], reason: str = ""
     ) -> ReviewEvidence:
         """创建失败的评审证据"""
         evidence_data = {
@@ -540,15 +549,18 @@ class Orchestrator:
         self.config = config
         self.conductor_model = ModelClient(
             model_name=config.conductor_model,
-            api_key=config.get_api_key(config.conductor_provider)
+            api_key=config.get_api_key(config.conductor_provider),
+            provider=config.conductor_provider
         )
         self.worker_model = ModelClient(
             model_name=config.worker_model,
-            api_key=config.get_api_key(config.worker_provider)
+            api_key=config.get_api_key(config.worker_provider),
+            provider=config.worker_provider
         )
         self.supervisor_model = ModelClient(
             model_name=config.supervisor_model,
-            api_key=config.get_api_key(config.supervisor_provider)
+            api_key=config.get_api_key(config.supervisor_provider),
+            provider=config.supervisor_provider
         )
         self.conductor = Conductor(config, self.conductor_model)
         self.worker = Worker(config, self.worker_model)

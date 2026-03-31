@@ -26,9 +26,10 @@ class ModelClient:
         self.model_name = model_name
         self.api_key = api_key
         self.provider = provider.lower()
+        self.mock_mode = not self.api_key  # 无 API Key 时启用模拟模式
         
         if not self.api_key:
-            raise ValueError(f"{provider} API Key 未配置")
+            print(f"警告：{provider} API Key 未配置，启用模拟模式")
     
     def generate(
         self, 
@@ -49,6 +50,10 @@ class ModelClient:
         Returns:
             ModelResponse: 模型响应
         """
+        # 模拟模式直接返回模拟响应
+        if self.mock_mode:
+            return self._mock_response(prompt)
+        
         if self.provider == "openai":
             return self._generate_openai(prompt, **kwargs)
         elif self.provider == "anthropic":

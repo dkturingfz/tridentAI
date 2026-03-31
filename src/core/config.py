@@ -42,6 +42,7 @@ class Config:
         self.project_root = os.getenv("PROJECT_ROOT", ".")
         self.auto_test_dir = os.getenv("AUTO_TEST_DIR", "auto_test_openspec")
         self.openspec_dir = os.getenv("OPENSPEC_DIR", "openspec/changes")
+        self.output_dir = os.getenv("OUTPUT_DIR", "output")
     
     def get_api_key(self, provider: str) -> str:
         """根据提供商获取 API 密钥"""
@@ -51,7 +52,9 @@ class Config:
         elif provider_lower == "anthropic":
             return self.anthropic_api_key
         else:
-            raise ValueError(f"不支持的提供商：{provider}")
+            # 支持其他提供商，返回空字符串由 ModelClient 处理模拟模式
+            print(f"警告：未知提供商 {provider}，将使用模拟模式")
+            return ""
     
     def get_provider_for_role(self, role: str) -> str:
         """根据角色获取提供商"""
@@ -70,3 +73,8 @@ class Config:
     def test_dir(self) -> str:
         """获取自动测试目录路径"""
         return os.path.join(self.project_root, self.auto_test_dir)
+    
+    @property
+    def output_dir(self) -> str:
+        """获取输出目录路径"""
+        return os.path.join(self.project_root, self._output_dir)
