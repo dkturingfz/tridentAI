@@ -516,7 +516,7 @@ class Supervisor:
     
     def _create_evidence(
         self, bundle: ValidationBundle, task: Task, 
-        result: Literal["PASS", "FAIL"], reason: str = ""
+        result: str, reason: str = ""
     ) -> ReviewEvidence:
         """创建失败的评审证据"""
         evidence_data = {
@@ -630,7 +630,9 @@ class Orchestrator:
                     )
         
         # 保存更新后的功能列表
-        os.makedirs(os.path.dirname(features_file), exist_ok=True)
+        dir_path = os.path.dirname(features_file)
+        if dir_path:  # 只有非空才创建
+            os.makedirs(dir_path, exist_ok=True)
         with open(features_file, 'w', encoding='utf-8') as f:
             json.dump(features, f, ensure_ascii=False, indent=2)
     

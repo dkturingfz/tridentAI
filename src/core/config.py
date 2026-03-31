@@ -42,7 +42,7 @@ class Config:
         self.project_root = os.getenv("PROJECT_ROOT", ".")
         self.auto_test_dir = os.getenv("AUTO_TEST_DIR", "auto_test_openspec")
         self.openspec_dir = os.getenv("OPENSPEC_DIR", "openspec/changes")
-        self.output_dir = os.getenv("OUTPUT_DIR", "output")
+        self._output_dir = os.getenv("OUTPUT_DIR", "output")
     
     def get_api_key(self, provider: str) -> str:
         """根据提供商获取 API 密钥"""
