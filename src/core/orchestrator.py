@@ -514,7 +514,7 @@ class Supervisor:
     
     def _create_evidence(
         self, bundle: ValidationBundle, task: Task, 
-        result: str, reason: str = ""
+        result: Literal["PASS", "FAIL"], reason: str = ""
     ) -> ReviewEvidence:
         """创建失败的评审证据"""
         # 创建一个空的 token_audit 用于失败情况
