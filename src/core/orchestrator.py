@@ -644,7 +644,8 @@ class Orchestrator:
         # 按角色统计
         by_role = {
             "supervisor": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-            "worker": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+            "worker": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            "conductor": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
         }
         for audit in self.all_token_audits:
             if audit.role in by_role:

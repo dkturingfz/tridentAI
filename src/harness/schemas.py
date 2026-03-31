@@ -33,7 +33,7 @@ class Feature(BaseModel):
 class TokenAudit(BaseModel):
     """成本审计 - 记录每个模型的 Token 消耗"""
     model_name: str
-    role: Literal["supervisor", "worker"]
+    role: Literal["supervisor", "worker", "conductor"]
     input_tokens: int
     output_tokens: int
     total_tokens: int
