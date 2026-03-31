@@ -1,7 +1,7 @@
 import os
 import json
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 from pathlib import Path
 
@@ -376,7 +376,7 @@ class Orchestrator:
             for feature in features:
                 if feature.get('ref') == ref_id:
                     feature['passes'] = (evidence.result == "PASS")
-                    feature['validated_at'] = datetime.utcnow().isoformat()
+                    feature['validated_at'] = datetime.now(timezone.utc).isoformat()
                     feature['evidence_path'] = os.path.join(
                         change_dir, "evidence", f"{evidence.run_id}.json"
                     )

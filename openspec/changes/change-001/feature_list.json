@@ -1,0 +1,7 @@
+[
+  {"ref": "R1", "description": "用户登录", "passes": false},
+  {"ref": "R2", "description": "用户注册", "passes": false},
+  {"ref": "R3", "description": "密码重置", "passes": false},
+  {"ref": "R4", "description": "个人资料", "passes": false},
+  {"ref": "R5", "description": "会话管理", "passes": false}
+]

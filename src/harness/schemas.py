@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Literal
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
 
 
@@ -37,7 +37,7 @@ class TokenAudit(BaseModel):
     input_tokens: int
     output_tokens: int
     total_tokens: int
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     
     @classmethod
     def from_usage(cls, model_name: str, role: str, usage: dict) -> "TokenAudit":
@@ -52,6 +52,7 @@ class TokenAudit(BaseModel):
 
 class ValidationBundle(BaseModel):
     """验证包 - Worker 产出的可复现验证资源"""
+    model_config = {"frozen": True}  # 验证包创建后不可变 (Pydantic v2)
     run_id: str = Field(default_factory=lambda: f"run-{uuid.uuid4().hex[:8]}")
     change_id: str
     task_id: str
@@ -61,9 +62,6 @@ class ValidationBundle(BaseModel):
     run_script: str = Field(..., description="执行脚本名称，如 run.sh")
     startup_log_path: Optional[str] = None
     token_audits: List[TokenAudit] = Field(default_factory=list)
-    
-    class Config:
-        frozen = True  # 验证包创建后不可变
     
     def validate_bundle_exists(self) -> bool:
         """校验验证包目录及必需文件是否存在"""
@@ -91,7 +89,7 @@ class ReviewEvidence(BaseModel):
     git_commit: Optional[str] = None
     commit_msg: Optional[str] = None
     diffstat: Optional[str] = None
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     token_audits: List[TokenAudit] = Field(default_factory=list)
     
     @field_validator('result')
