@@ -262,17 +262,22 @@ class Worker:
         3. 生成验证包
         4. 记录 Token 消耗
         """
+        print(f"[Worker] 开始执行任务 {task.task_id}: {task.summary}")
+        
         # Startup Ritual: 读取历史档案
         history_file = os.path.join(change_dir, "history.json")
         history = self._load_history(history_file)
+        print(f"[Worker] 已加载历史档案")
         
         # 调用模型执行任务
         prompt = self._build_prompt(task, history)
+        print(f"[Worker] 调用模型生成响应...")
         response = self.model_client.generate(
             role="worker",
             prompt=prompt,
             task=task
         )
+        print(f"[Worker] 模型响应完成，Token 消耗：{response.usage.get('total_tokens', 0)}")
         
         # 记录 Token 消耗
         token_audit = TokenAudit.from_usage(
@@ -402,12 +407,16 @@ class Supervisor:
         3. 调用模型评审
         4. 生成评审证据
         """
+        print(f"[Supervisor] 开始评审任务 {task.task_id}")
+        
         # 验证包存在性检查
         if not bundle.validate_bundle_exists():
+            print(f"[Supervisor] 验证包文件缺失")
             return self._create_evidence(
                 bundle, task, result="FAIL", 
                 reason="验证包文件缺失"
             )
+        print(f"[Supervisor] 验证包完整性检查通过")
         
         # 执行验证脚本
         exit_code, stdout, stderr = self._run_validation(bundle)
@@ -460,6 +469,7 @@ class Supervisor:
         """执行验证脚本"""
         run_script = os.path.join(bundle.bundle_path, bundle.run_script)
         try:
+            print(f"[Supervisor] 执行验证脚本：{run_script}")
             result = subprocess.run(
                 [run_script],
                 cwd=bundle.bundle_path,
@@ -467,8 +477,16 @@ class Supervisor:
                 text=True,
                 timeout=300
             )
+            print(f"[Supervisor] 验证完成，退出码：{result.returncode}")
             return result.returncode, result.stdout, result.stderr
+        except subprocess.TimeoutExpired:
+            print(f"[Supervisor] 验证脚本超时（>300 秒）")
+            return -1, "", "验证脚本执行超时"
+        except FileNotFoundError:
+            print(f"[Supervisor] 验证脚本不存在：{run_script}")
+            return -1, "", f"验证脚本不存在：{run_script}"
         except Exception as e:
+            print(f"[Supervisor] 验证执行失败：{e}")
             return -1, "", str(e)
     
     def _build_review_prompt(
@@ -583,34 +601,75 @@ class Orchestrator:
         3. Conductor 更新进度和功能状态
         4. 返回所有评审证据
         """
+        print(f"[Orchestrator] 开始处理变更：{change_dir}")
+        
         # Conductor 调度决策
+        print("[Orchestrator] Conductor 正在分析变更...")
         execution_plan = self.conductor.orchestrate_change(change_dir)
         
         # 累积 Conductor 的 Token 消耗
         self.all_token_audits.extend(self.conductor.token_audits)
+        print(f"[Orchestrator] Conductor 完成分析，计划执行 {len(execution_plan.get('tasks', []))} 个任务")
         
         # 解析任务
         tasks_file = os.path.join(change_dir, "tasks.md")
         tasks = self._parse_tasks(tasks_file)
         
+        # 处理 tasks 为空的情况
+        if not tasks:
+            print(f"[Orchestrator] 警告：未解析到任何任务，检查 {tasks_file}")
+            return []
+        
+        print(f"[Orchestrator] 解析到 {len(tasks)} 个任务")
+        
         evidences = []
-        for task in tasks:
-            # Worker 执行
-            bundle = self.worker.execute_task(task, change_dir)
-            
-            # Supervisor 评审
-            evidence = self.supervisor.review_bundle(bundle, task)
-            evidences.append(evidence)
-            
-            # 累积成本审计
-            # Worker 和 Supervisor 的 token_audits 是实例变量会累积，需要清空避免重复
-            self.all_token_audits.extend(self.worker.token_audits)
-            self.all_token_audits.extend(self.supervisor.token_audits)
-            self.worker.token_audits.clear()
-            self.supervisor.token_audits.clear()
+        for idx, task in enumerate(tasks, 1):
+            print(f"[Orchestrator] 处理任务 {idx}/{len(tasks)}: {task.task_id} - {task.summary}")
+            try:
+                # Worker 执行
+                print(f"[Orchestrator]   -> Worker 执行中...")
+                bundle = self.worker.execute_task(task, change_dir)
+                
+                # Supervisor 评审
+                print(f"[Orchestrator]   -> Supervisor 评审中...")
+                evidence = self.supervisor.review_bundle(bundle, task)
+                evidences.append(evidence)
+                print(f"[Orchestrator]   -> 完成，结果：{evidence.result}")
+                
+                # 累积成本审计
+                # Worker 和 Supervisor 的 token_audits 是实例变量会累积，需要清空避免重复
+                self.all_token_audits.extend(self.worker.token_audits)
+                self.all_token_audits.extend(self.supervisor.token_audits)
+                self.worker.token_audits.clear()
+                self.supervisor.token_audits.clear()
+            except Exception as e:
+                print(f"[Orchestrator]   -> 任务 {task.task_id} 处理失败：{e}")
+                # 创建失败证据
+                from src.harness.schemas import ValidationBundle, TokenAudit
+                bundle = ValidationBundle(
+                    change_id=os.path.basename(change_dir),
+                    task_id=task.task_id,
+                    ref_tag=task.ref_tag,
+                    scope=task.test_scope,
+                    bundle_path="",
+                    run_script=""
+                )
+                token_audit = TokenAudit(
+                    model_name=self.worker.model_client.model_name,
+                    role="worker",
+                    input_tokens=0,
+                    output_tokens=0,
+                    total_tokens=0
+                )
+                self.all_token_audits.append(token_audit)
+                continue
         
         # 更新功能状态
+        print("[Orchestrator] 更新功能状态...")
         self._update_features(change_dir, evidences)
+        
+        passed = sum(1 for e in evidences if e.result == "PASS")
+        print(f"[Orchestrator] 变更处理完成：{passed}/{len(evidences)} 通过")
         
         return evidences
     
