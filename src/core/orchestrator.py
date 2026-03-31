@@ -147,9 +147,7 @@ class Conductor:
         
         # 5. 制定执行计划
         execution_plan = {
-            "change_id": os.path.basename(os.path.dirname(os.path.dirname(
-                os.path.abspath(tasks_file)
-            ))),
+            "change_id": os.path.basename(os.path.dirname(os.path.abspath(tasks_file))),
             "tasks": task_ids,
             "priority_order": priority_order,
             "parallel_groups": ai_suggestions.get("parallel_groups", []),
@@ -284,8 +282,8 @@ class Worker:
         )
         self.token_audits.append(token_audit)
         
-        # 生成验证包
-        bundle = self._create_validation_bundle(task, change_dir, response)
+        # 生成验证包（只传入当前任务的审计）
+        bundle = self._create_validation_bundle(task, change_dir, response, token_audit)
         
         return bundle
     
@@ -317,7 +315,7 @@ class Worker:
 """
     
     def _create_validation_bundle(
-        self, task: Task, change_dir: str, response: ModelResponse
+        self, task: Task, change_dir: str, response: ModelResponse, token_audit: TokenAudit
     ) -> ValidationBundle:
         """创建验证包"""
         bundle_path = os.path.join(
@@ -365,7 +363,7 @@ exit 0
             tests_dir = os.path.join(bundle_path, "tests")
             os.makedirs(tests_dir, exist_ok=True)
         
-        # 构建验证包对象
+        # 构建验证包对象（只传入当前任务的审计）
         bundle_data = {
             "change_id": os.path.basename(change_dir),
             "task_id": task.task_id,
@@ -374,7 +372,7 @@ exit 0
             "bundle_path": bundle_path,
             "run_script": "run.sh",
             "startup_log_path": os.path.join(bundle_path, "startup.log"),
-            "token_audits": [audit.model_dump() for audit in self.token_audits]
+            "token_audits": [token_audit.model_dump()]
         }
         
         # 强制通过 Pydantic 校验
@@ -439,7 +437,7 @@ class Supervisor:
         if result == "PASS":
             git_commit, commit_msg = self._get_git_info()
         
-        # 构建评审证据
+        # 构建评审证据（只传入当前任务的审计）
         evidence_data = {
             "run_id": bundle.run_id,
             "task_id": task.task_id,
@@ -452,7 +450,7 @@ class Supervisor:
             "result": result,
             "git_commit": git_commit,
             "commit_msg": commit_msg,
-            "token_audits": [audit.model_dump() for audit in self.token_audits]
+            "token_audits": [token_audit.model_dump()]
         }
         
         # 强制通过 Pydantic 校验
@@ -516,9 +514,17 @@ class Supervisor:
     
     def _create_evidence(
         self, bundle: ValidationBundle, task: Task, 
-        result: str, reason: str = ""
+        result: Literal["PASS", "FAIL"], reason: str = ""
     ) -> ReviewEvidence:
         """创建失败的评审证据"""
+        # 创建一个空的 token_audit 用于失败情况
+        token_audit = TokenAudit(
+            model_name=self.model_client.model_name,
+            role="supervisor",
+            input_tokens=0,
+            output_tokens=0,
+            total_tokens=0
+        )
         evidence_data = {
             "run_id": bundle.run_id,
             "task_id": task.task_id,
@@ -527,7 +533,7 @@ class Supervisor:
             "validation_bundle": bundle.model_dump(),
             "exit_code": -1,
             "result": result,
-            "token_audits": [audit.model_dump() for audit in self.token_audits]
+            "token_audits": [token_audit.model_dump()]
         }
         return HarnessValidator.validate_evidence(evidence_data)
 
