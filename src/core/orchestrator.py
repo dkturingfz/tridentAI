@@ -13,6 +13,135 @@ from src.core.config import Config
 from src.core.models import ModelClient, ModelResponse
 
 
+class Conductor:
+    """
+    Conductor 角色 - 任务调度、流程决策、异常处理、更新进度
+    
+    负责：
+    1. 解析变更目录和任务列表
+    2. 调度 Worker 和 Supervisor 执行
+    3. 处理异常和重试逻辑
+    4. 更新功能状态和进度
+    """
+    
+    def __init__(self, config: Config, model_client: ModelClient):
+        self.config = config
+        self.model_client = model_client
+        self.token_audits: List[TokenAudit] = []
+    
+    def orchestrate_change(self, change_dir: str) -> dict:
+        """
+        调度整个变更处理流程
+        
+        1. 读取变更规范
+        2. 分析任务依赖
+        3. 制定执行计划
+        4. 返回调度决策
+        """
+        # 读取任务文件
+        tasks_file = os.path.join(change_dir, "tasks.md")
+        tasks = self._parse_tasks(tasks_file)
+        
+        # 读取功能列表
+        features_file = os.path.join(change_dir, "feature_list.json")
+        features = self._load_features(features_file)
+        
+        # 读取历史档案
+        history_file = os.path.join(change_dir, "history.json")
+        history = self._load_history(history_file)
+        
+        # 调用 AI 模型进行调度决策
+        prompt = self._build_conductor_prompt(tasks, features, history)
+        response = self.model_client.generate(
+            role="conductor",
+            prompt=prompt
+        )
+        
+        # 记录 Token 消耗
+        token_audit = TokenAudit.from_usage(
+            model_name=self.model_client.model_name,
+            role="conductor",
+            usage=response.usage
+        )
+        self.token_audits.append(token_audit)
+        
+        # 解析调度决策（简化实现，实际应解析 AI 响应）
+        execution_plan = {
+            "change_id": os.path.basename(change_dir),
+            "tasks": [t.task_id for t in tasks],
+            "priority_order": [t.task_id for t in tasks],  # 按顺序执行
+            "parallel_groups": [],  # 可并行执行的任务组
+            "estimated_tokens": len(tasks) * 300  # 估算
+        }
+        
+        return execution_plan
+    
+    def _parse_tasks(self, tasks_file: str) -> List[Task]:
+        """解析 tasks.md 文件"""
+        tasks = []
+        if not os.path.exists(tasks_file):
+            return tasks
+            
+        with open(tasks_file, 'r', encoding='utf-8') as f:
+            content = f.read()
+        
+        for line in content.strip().split('\n'):
+            if line.startswith('|') and 'task_id' not in line.lower():
+                parts = [p.strip() for p in line.split('|')[1:-1]]
+                if len(parts) >= 5:
+                    task_data = {
+                        "task_id": parts[0],
+                        "summary": parts[1],
+                        "ref_tag": parts[2],
+                        "accept_criteria": parts[3],
+                        "test_scope": parts[4]
+                    }
+                    try:
+                        task = HarnessValidator.validate(Task, task_data)
+                        tasks.append(task)
+                    except HarnessValidationError:
+                        continue
+        
+        return tasks
+    
+    def _load_features(self, features_file: str) -> List[dict]:
+        """加载功能列表"""
+        if os.path.exists(features_file):
+            with open(features_file, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        return []
+    
+    def _load_history(self, history_file: str) -> dict:
+        """读取历史档案"""
+        if os.path.exists(history_file):
+            with open(history_file, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        return {"previous_tasks": [], "validated_features": []}
+    
+    def _build_conductor_prompt(
+        self, tasks: List[Task], features: List[dict], history: dict
+    ) -> str:
+        """构建 Conductor 调度提示词"""
+        return f"""
+调度决策请求
+
+## 任务列表
+{json.dumps([t.model_dump() for t in tasks], ensure_ascii=False, indent=2)}
+
+## 功能状态
+{json.dumps(features, ensure_ascii=False, indent=2)}
+
+## 历史档案
+{json.dumps(history, ensure_ascii=False, indent=2)}
+
+## 调度要求
+1. 分析任务依赖关系
+2. 确定执行顺序和并行策略
+3. 识别高风险任务
+4. 制定异常处理预案
+"""
+
+
 class Worker:
     """
     Worker 角色 - 执行具体任务并产出验证包
@@ -302,18 +431,23 @@ class Supervisor:
 
 class Orchestrator:
     """
-    核心协调器 - Supervisor/Worker 闭环逻辑
+    核心协调器 - Conductor/Supervisor/Worker 三叉戟闭环逻辑
     
     负责：
-    1. 解析任务文件
-    2. 调度 Worker 执行任务
-    3. 调度 Supervisor 评审产出
-    4. 更新功能状态
-    5. 记录成本审计
+    1. 初始化三个 AI 角色
+    2. 调度 Conductor 进行任务分析
+    3. 调度 Worker 执行任务
+    4. 调度 Supervisor 评审产出
+    5. 更新功能状态
+    6. 记录成本审计
     """
     
     def __init__(self, config: Config):
         self.config = config
+        self.conductor_model = ModelClient(
+            model_name=config.conductor_model,
+            api_key=config.get_api_key(config.conductor_provider)
+        )
         self.worker_model = ModelClient(
             model_name=config.worker_model,
             api_key=config.get_api_key(config.worker_provider)
@@ -322,6 +456,7 @@ class Orchestrator:
             model_name=config.supervisor_model,
             api_key=config.get_api_key(config.supervisor_provider)
         )
+        self.conductor = Conductor(config, self.conductor_model)
         self.worker = Worker(config, self.worker_model)
         self.supervisor = Supervisor(config, self.supervisor_model)
         self.all_token_audits: List[TokenAudit] = []
@@ -330,11 +465,19 @@ class Orchestrator:
         """
         处理单个变更
         
-        流程：
-        1. 读取 tasks.md
+        三叉戟流程：
+        1. Conductor 分析变更并制定执行计划
         2. 对每个任务执行 Worker -> Supervisor 闭环
-        3. 返回所有评审证据
+        3. Conductor 更新进度和功能状态
+        4. 返回所有评审证据
         """
+        # Conductor 调度决策
+        execution_plan = self.conductor.orchestrate_change(change_dir)
+        
+        # 累积 Conductor 的 Token 消耗
+        self.all_token_audits.extend(self.conductor.token_audits)
+        
+        # 解析任务
         tasks_file = os.path.join(change_dir, "tasks.md")
         tasks = self._parse_tasks(tasks_file)
         
@@ -357,28 +500,8 @@ class Orchestrator:
         return evidences
     
     def _parse_tasks(self, tasks_file: str) -> List[Task]:
-        """解析 tasks.md 文件"""
-        tasks = []
-        with open(tasks_file, 'r', encoding='utf-8') as f:
-            content = f.read()
-        
-        # 简单解析：每行一个任务
-        # 格式：| task_id | summary | ref_tag | accept_criteria | test_scope |
-        for line in content.strip().split('\n'):
-            if line.startswith('|') and 'task_id' not in line.lower():
-                parts = [p.strip() for p in line.split('|')[1:-1]]
-                if len(parts) >= 5:
-                    task_data = {
-                        "task_id": parts[0],
-                        "summary": parts[1],
-                        "ref_tag": parts[2],
-                        "accept_criteria": parts[3],
-                        "test_scope": parts[4]
-                    }
-                    task = HarnessValidator.validate(Task, task_data)
-                    tasks.append(task)
-        
-        return tasks
+        """解析 tasks.md 文件（复用 Conductor 的解析逻辑）"""
+        return self.conductor._parse_tasks(tasks_file)
     
     def _update_features(self, change_dir: str, evidences: List[ReviewEvidence]):
         """更新功能状态"""

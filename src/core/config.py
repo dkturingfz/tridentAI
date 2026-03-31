@@ -23,9 +23,11 @@ class Config:
         self.openai_api_key = os.getenv("OPENAI_API_KEY", "")
         self.anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
         
-        # 模型配置
+        # 模型配置 - 三叉戟架构
+        self.conductor_model = os.getenv("CONDUCTOR_MODEL", "gpt-4o")
         self.worker_model = os.getenv("WORKER_MODEL", "gpt-4o-mini")
         self.supervisor_model = os.getenv("SUPERVISOR_MODEL", "gpt-4o")
+        self.conductor_provider = os.getenv("CONDUCTOR_PROVIDER", "openai")
         self.worker_provider = os.getenv("WORKER_PROVIDER", "openai")
         self.supervisor_provider = os.getenv("SUPERVISOR_PROVIDER", "openai")
         
