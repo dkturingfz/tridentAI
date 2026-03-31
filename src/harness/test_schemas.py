@@ -50,8 +50,8 @@ class TestTask:
 class TestTokenAudit:
     """TokenAudit 模型测试"""
     
-    def test_from_usage(self):
-        """测试从使用量创建"""
+    def test_from_usage_worker(self):
+        """测试从使用量创建 - worker 角色"""
         usage = {
             "prompt_tokens": 100,
             "completion_tokens": 50,
@@ -65,7 +65,42 @@ class TestTokenAudit:
         assert audit.input_tokens == 100
         assert audit.output_tokens == 50
         assert audit.total_tokens == 150
+        assert audit.role == "worker"
         assert isinstance(audit.timestamp, datetime)
+    
+    def test_from_usage_conductor(self):
+        """测试从使用量创建 - conductor 角色"""
+        usage = {
+            "prompt_tokens": 200,
+            "completion_tokens": 100,
+            "total_tokens": 300
+        }
+        audit = TokenAudit.from_usage(
+            model_name="gpt-4o",
+            role="conductor",
+            usage=usage
+        )
+        assert audit.input_tokens == 200
+        assert audit.output_tokens == 100
+        assert audit.total_tokens == 300
+        assert audit.role == "conductor"
+    
+    def test_from_usage_supervisor(self):
+        """测试从使用量创建 - supervisor 角色"""
+        usage = {
+            "prompt_tokens": 150,
+            "completion_tokens": 75,
+            "total_tokens": 225
+        }
+        audit = TokenAudit.from_usage(
+            model_name="gpt-4o",
+            role="supervisor",
+            usage=usage
+        )
+        assert audit.input_tokens == 150
+        assert audit.output_tokens == 75
+        assert audit.total_tokens == 225
+        assert audit.role == "supervisor"
 
 
 class TestValidationBundle:

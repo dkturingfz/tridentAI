@@ -31,6 +31,13 @@ class Config:
         self.worker_provider = os.getenv("WORKER_PROVIDER", "openai")
         self.supervisor_provider = os.getenv("SUPERVISOR_PROVIDER", "openai")
         
+        # 存储所有提供商配置以便动态获取
+        self._providers = {
+            "conductor": self.conductor_provider,
+            "worker": self.worker_provider,
+            "supervisor": self.supervisor_provider,
+        }
+        
         # 项目配置
         self.project_root = os.getenv("PROJECT_ROOT", ".")
         self.auto_test_dir = os.getenv("AUTO_TEST_DIR", "auto_test_openspec")
@@ -38,12 +45,21 @@ class Config:
     
     def get_api_key(self, provider: str) -> str:
         """根据提供商获取 API 密钥"""
-        if provider.lower() == "openai":
+        provider_lower = provider.lower()
+        if provider_lower == "openai":
             return self.openai_api_key
-        elif provider.lower() == "anthropic":
+        elif provider_lower == "anthropic":
             return self.anthropic_api_key
         else:
             raise ValueError(f"不支持的提供商：{provider}")
+    
+    def get_provider_for_role(self, role: str) -> str:
+        """根据角色获取提供商"""
+        role_lower = role.lower()
+        if role_lower in self._providers:
+            return self._providers[role_lower]
+        # 默认返回 openai
+        return "openai"
     
     @property
     def changes_dir(self) -> str:

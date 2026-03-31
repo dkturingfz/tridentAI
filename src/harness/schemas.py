@@ -61,7 +61,7 @@ class ValidationBundle(BaseModel):
     bundle_path: str = Field(..., description="验证包存储路径")
     run_script: str = Field(..., description="执行脚本名称，如 run.sh")
     startup_log_path: Optional[str] = None
-    token_audits: List[TokenAudit] = Field(default_factory=list)
+    token_audits: List[TokenAudit] = Field(default_factory=list, frozen=False)
     
     def validate_bundle_exists(self) -> bool:
         """校验验证包目录及必需文件是否存在"""
