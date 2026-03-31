@@ -607,8 +607,9 @@ class Orchestrator:
         print("[Orchestrator] Conductor 正在分析变更...")
         execution_plan = self.conductor.orchestrate_change(change_dir)
         
-        # 累积 Conductor 的 Token 消耗
+        # 累积 Conductor 的 Token 消耗并清空
         self.all_token_audits.extend(self.conductor.token_audits)
+        self.conductor.token_audits.clear()
         print(f"[Orchestrator] Conductor 完成分析，计划执行 {len(execution_plan.get('tasks', []))} 个任务")
         
         # 解析任务
@@ -644,15 +645,18 @@ class Orchestrator:
                 self.supervisor.token_audits.clear()
             except Exception as e:
                 print(f"[Orchestrator]   -> 任务 {task.task_id} 处理失败：{e}")
-                # 创建失败证据
+                # 创建失败证据（不创建无效 bundle，直接创建证据）
                 from src.harness.schemas import ValidationBundle, TokenAudit
+                import uuid
+                # 创建最小化的验证包用于失败证据
                 bundle = ValidationBundle(
                     change_id=os.path.basename(change_dir),
                     task_id=task.task_id,
                     ref_tag=task.ref_tag,
                     scope=task.test_scope,
-                    bundle_path="",
-                    run_script=""
+                    bundle_path=os.path.join(change_dir, "bundles", f"failed-{task.task_id.replace('.', '-')}"),
+                    run_script="run.sh",
+                    token_audits=[]
                 )
                 token_audit = TokenAudit(
                     model_name=self.worker.model_client.model_name,
@@ -662,6 +666,23 @@ class Orchestrator:
                     total_tokens=0
                 )
                 self.all_token_audits.append(token_audit)
+                
+                # 创建失败证据
+                evidence_data = {
+                    "run_id": bundle.run_id,
+                    "task_id": task.task_id,
+                    "ref_tag": task.ref_tag,
+                    "scope": task.test_scope,
+                    "validation_bundle": bundle.model_dump(),
+                    "exit_code": -1,
+                    "result": "FAIL",
+                    "token_audits": [token_audit.model_dump()]
+                }
+                try:
+                    evidence = HarnessValidator.validate_evidence(evidence_data)
+                    evidences.append(evidence)
+                except Exception as evidence_err:
+                    print(f"[Orchestrator]   -> 创建失败证据也失败：{evidence_err}")
                 continue
         
         # 更新功能状态
